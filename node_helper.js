@@ -11,6 +11,7 @@ const fs = require("fs");
 const path = require("path");
 const Log = require("logger");
 
+// MagicMirror serves the whole modules folder. Set MMM_GOOGLECALENDAR_DIR to a folder outside it to keep these two files off the network.
 const TOKEN_FILE_NAME = "token.json";
 const CREDENTIALS_FILE_NAME = "credentials.json";
 // MagicMirror's default server port. Google sends the browser back here after
@@ -101,7 +102,7 @@ module.exports = NodeHelper.create({
     const code = params.get("code");
 
     fs.readFile(
-      path.join(_this.path, CREDENTIALS_FILE_NAME),
+      path.join(process.env.MMM_GOOGLECALENDAR_DIR || _this.path, CREDENTIALS_FILE_NAME),
       (err, content) => {
         if (err) {
           _this.sendSocketNotification("AUTH_FAILED", {
@@ -168,6 +169,8 @@ module.exports = NodeHelper.create({
       )
     );
     useNativeFetch(_this.oAuth2Client);
+      // On a 401 refresh the access token and retry once. Without this a single 401 deletes the token.
+      _this.oAuth2Client.forceRefreshOnFailure = true;
 
     _this.oAuth2Client.getToken(code, (err, token) => {
       if (err) {
@@ -179,11 +182,11 @@ module.exports = NodeHelper.create({
       }
       _this.oAuth2Client.setCredentials(token);
       _this.oAuth2Client.on("tokens", (newTokens) => {
-        fs.readFile(path.join(_this.path, TOKEN_FILE_NAME), (readErr, content) => {
+        fs.readFile(path.join(process.env.MMM_GOOGLECALENDAR_DIR || _this.path, TOKEN_FILE_NAME), (readErr, content) => {
           if (readErr) return;
           try {
             const merged = { ...JSON.parse(content), ...newTokens };
-            fs.writeFile(path.join(_this.path, TOKEN_FILE_NAME), JSON.stringify(merged), () => {});
+            fs.writeFile(path.join(process.env.MMM_GOOGLECALENDAR_DIR || _this.path, TOKEN_FILE_NAME), JSON.stringify(merged), () => {});
           } catch (e) {
             Log.error(`${_this.name}: Error persisting refreshed token`, e);
           }
@@ -191,7 +194,7 @@ module.exports = NodeHelper.create({
       });
       // Store the token to disk for later program executions
       fs.writeFile(
-        path.join(_this.path, TOKEN_FILE_NAME),
+        path.join(process.env.MMM_GOOGLECALENDAR_DIR || _this.path, TOKEN_FILE_NAME),
         JSON.stringify(token),
         (writeFileErr) => {
           if (writeFileErr) {
@@ -203,7 +206,7 @@ module.exports = NodeHelper.create({
           }
           console.log(
             `${_this.name}: Token stored to`,
-            path.join(_this.path, TOKEN_FILE_NAME)
+            path.join(process.env.MMM_GOOGLECALENDAR_DIR || _this.path, TOKEN_FILE_NAME)
           );
         }
       );
@@ -216,7 +219,7 @@ module.exports = NodeHelper.create({
     const _this = this;
 
     fs.readFile(
-      path.join(_this.path, CREDENTIALS_FILE_NAME),
+      path.join(process.env.MMM_GOOGLECALENDAR_DIR || _this.path, CREDENTIALS_FILE_NAME),
       (err, content) => {
         if (err) {
           _this.sendSocketNotification("AUTH_FAILED", {
@@ -274,9 +277,11 @@ module.exports = NodeHelper.create({
         )
       );
       useNativeFetch(_this.oAuth2Client);
+      // On a 401 refresh the access token and retry once. Without this a single 401 deletes the token.
+      _this.oAuth2Client.forceRefreshOnFailure = true;
 
       // Check if we have previously stored a token.
-      fs.readFile(path.join(_this.path, TOKEN_FILE_NAME), (err, token) => {
+      fs.readFile(path.join(process.env.MMM_GOOGLECALENDAR_DIR || _this.path, TOKEN_FILE_NAME), (err, token) => {
         if (err) {
           // Must match the redirect_uri the OAuth2 client above was built with,
           // or Google rejects the later code-for-token exchange.
@@ -309,11 +314,11 @@ module.exports = NodeHelper.create({
         }
         _this.oAuth2Client.setCredentials(JSON.parse(token));
         _this.oAuth2Client.on("tokens", (newTokens) => {
-          fs.readFile(path.join(_this.path, TOKEN_FILE_NAME), (readErr, content) => {
+          fs.readFile(path.join(process.env.MMM_GOOGLECALENDAR_DIR || _this.path, TOKEN_FILE_NAME), (readErr, content) => {
             if (readErr) return;
             try {
               const merged = { ...JSON.parse(content), ...newTokens };
-              fs.writeFile(path.join(_this.path, TOKEN_FILE_NAME), JSON.stringify(merged), () => {});
+              fs.writeFile(path.join(process.env.MMM_GOOGLECALENDAR_DIR || _this.path, TOKEN_FILE_NAME), JSON.stringify(merged), () => {});
             } catch (e) {
               Log.error(`${_this.name}: Error persisting refreshed token`, e);
             }
@@ -330,7 +335,10 @@ module.exports = NodeHelper.create({
    * @returns {string | undefined} The error code in uppercase or undefined.
    */
   checkForHTTPError: function (request) {
-    return request?.response?.data?.error?.toUpperCase();
+    // OAuth errors carry `error` as a string, API errors as an object ({ code, message, status }).
+    const error = request?.response?.data?.error;
+    if (typeof error === "string") return error.toUpperCase();
+    return typeof error?.status === "string" ? error.status.toUpperCase() : undefined;
   },
 
   startCalendarService: function (auth, _this) {
@@ -395,7 +403,7 @@ module.exports = NodeHelper.create({
             Log.warn(`${this.name}: Token invalid or revoked, clearing token and requesting re-auth`);
             fetcher.active = false;
             this.calendarService = null;
-            fs.unlink(path.join(this.path, TOKEN_FILE_NAME), () => {});
+            fs.unlink(path.join(process.env.MMM_GOOGLECALENDAR_DIR || this.path, TOKEN_FILE_NAME), () => {});
             this.authenticate();
             return;
           }
